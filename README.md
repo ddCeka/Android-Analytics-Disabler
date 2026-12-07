@@ -1,10 +1,10 @@
-# DSS — Analytics & Ads Disabler
+# DSS - Analytics & Ads Disabler
 
 A lightweight Magisk module that disables background analytics, ad SDKs, crash reporters, and tracking components across Android user and system apps.
 
 ## Overview
 
-Many Android applications bundle background services, receivers, and content providers for behavioral tracking, telemetry, and advertising. DSS uses Android's native Package Manager binder interface (`cmd package`) paired with single-pass `dumpsys` component caching to persistently toggle these components off across reboots—reducing background wakeups, telemetry overhead, and data collection in seconds.
+Many Android applications bundle background services, receivers, and content providers for behavioral tracking, telemetry, and advertising. DSS uses Android's native Package Manager binder interface (`cmd package`) paired with single-pass `dumpsys` component caching to persistently toggle these components off across reboots, reducing background wakeups, telemetry overhead, and data collection in seconds.
 
 ### Targeted SDKs & Services
 * **Analytics & Attribution:** Google Analytics, Google App Measurement, Firebase Analytics/Performance, Adjust, AppsFlyer, Facebook Analytics.
@@ -45,15 +45,18 @@ The very first time you execute `dss`, it creates `/data/.dss.init`, initializes
 ### Syntax
 
 ```bash
-dss [-h|--help] [-n|--dry-run] [-f|--file <path>] {enable|disable|status} [user|system] [package]
+dss [-h|--help] [-n|--dry-run] [-l|--log] [-f|--file <path>] {enable|disable|status} [user|system] [package]
+dss autoboot {on|off}
 ```
 
 * **`-h`, `--help`** *(optional)*: Displays the usage guide cleanly without errors (also triggered when running bare `dss` with root access).
 * **`-n`, `--dry-run`** *(optional)*: Scans packages and reports matching components without modifying their state.
+* **`-l`, `--log`** *(optional)*: Saves a timestamped log of component actions to `/sdcard/Documents/dss/dss.log`.
 * **`-f`, `--file <path>`** *(optional)*: Reads a plain-text list of target package names from `<path>` (used in place of `{user|system} [package]`).
 * **`enable` | `disable` | `status`**: Enables components, disables components, or audits current active vs. disabled component counts without making changes.
 * **`user` | `system`**: Targets third-party user-installed apps (`-3`) or pre-installed system apps (`-s`).
 * **`[package]`** *(optional)*: Limits execution to a single package name (e.g., `com.telkomsel.telkomselcm`).
+* **`autoboot {on|off}`**: Enables or disables silent background execution (`dss disable user`) on device boot via `/data/.dss.autoboot`.
 
 ### Examples
 
@@ -69,6 +72,10 @@ dss [-h|--help] [-n|--dry-run] [-f|--file <path>] {enable|disable|status} [user|
   ```bash
   dss disable user
   ```
+* **Disable tracking and ads for all user apps and save a run log:**
+  ```bash
+  dss -l disable user
+  ```
 * **Disable tracking and ads for a custom list of packages:**
   ```bash
   dss -f /sdcard/Documents/dss/targets.list disable
@@ -80,6 +87,10 @@ dss [-h|--help] [-n|--dry-run] [-f|--file <path>] {enable|disable|status} [user|
 * **Re-enable all targeted components on system apps:**
   ```bash
   dss enable system
+  ```
+* **Enable automatic background cleanup on boot:**
+  ```bash
+  dss autoboot on
   ```
 
 ### Sample Output
@@ -105,6 +116,7 @@ On first run, DSS automatically creates `/sdcard/Documents/dss/` with user-edita
 
 * **`exclude.list` (Package Whitelist):** Add one package name per line (e.g., `com.example.bankingapp`) to skip it during bulk `user` or `system` scans.
 * **`custom.list` (Custom Component Blacklist):** Add one `package/component` entry per line (e.g., `com.example.app/com.example.ads.BannerActivity`) to disable, re-enable, or audit additional components alongside built-in rules.
+* **`dss.log` (Execution Log):** Generated when running with `-l` / `--log` to help inspect which components were modified or skipped during a run.
 * **Custom Target Lists (for `-f` / `--file`):** Create any plain-text file (such as `/sdcard/Documents/dss/targets.list`) with one package name per line to run targeted batch operations.
 
 ## Important Warnings & Troubleshooting
@@ -116,16 +128,18 @@ On first run, DSS automatically creates `/sdcard/Documents/dss/` with user-edita
 > ```
 
 ### Filtered Components & Fixing App Crashes
-DSS includes built-in compatibility filters for specific components known to crash host apps when disabled (such as keeping `FacebookInitProvider` active on `com.mobisystems.editor.office_registered`). These appear under `Filtered (kept active):` in the summary output.
+
+Some apps crash if a specific SDK component (such as `FacebookInitProvider` on `com.mobisystems.editor.office_registered`) is disabled. Built-in compatibility guards automatically keep known crash-prone components active and list those packages under **Filtered (kept active):** in the summary box.
 
 If another app misbehaves after running `dss`:
 
-1. **Restore all components for that app:**
+1. **Inspect the run log** by re-running with `-l` (`dss -l disable user <package-name>`) and checking `/sdcard/Documents/dss/dss.log`.
+2. **Restore all components for that app:**
    ```bash
    dss enable user <package-name>
    ```
-2. **Exclude the app permanently** by adding its package name to `/sdcard/Documents/dss/exclude.list`.
-3. **Or re-enable a single component manually:**
+3. **Exclude the app permanently** by adding its package name to `/sdcard/Documents/dss/exclude.list`.
+4. **Or re-enable a single component manually:**
    ```bash
    cmd package enable <package-name>/<component-name>
    ```
@@ -133,8 +147,8 @@ If another app misbehaves after running `dss`:
 
 ## Uninstalling
 
-Removing the module from the **Magisk** app automatically runs `uninstall.sh` on the next reboot, which re-enables all built-in and `custom.list` components for both `user` and `system` apps while preserving your `/sdcard/Documents/dss/` configuration files.
+Removing the module from the **Magisk** app automatically runs `uninstall.sh` on the next reboot, which re-enables all built-in and `custom.list` components for both `user` and `system` apps and cleans up `/data/.dss.init`, `/data/.dss.autoboot`, and `/sdcard/Documents/dss/dss.log` while preserving your user-created list files (`exclude.list`, `custom.list`).
 
 ## Inspecting the Source
 
-All logic lives in a single POSIX shell script inside the module zip at `system/bin/dss`. Unzip `dss.zip` to review or customize the global and per-package component lists.
+All logic lives in POSIX shell scripts inside the module zip at `system/bin/dss` and `service.sh`. Unzip `dss-(version-number).zip` to review or customize the global and per-package component lists.
