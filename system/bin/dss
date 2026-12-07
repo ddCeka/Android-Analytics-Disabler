@@ -46,11 +46,13 @@ print_header() {
 
 display_usage() {
     print_header "DSS - Analytics & Ads Disabler"
-    print_row "Usage: dss [-n|--dry-run] {enable|disable}" ""
+    print_row "Usage: dss [opts] {enable|disable|status}" ""
     print_row "           {user|system} [package]" ""
+    print_row "       dss -f <path> {enable|disable|status}" ""
     print_row "" ""
     print_row "Options:" "$CYN"
-    print_row "  -n, --dry-run  Preview matches without changes" ""
+    print_row "  -n, --dry-run      Preview matches without changes" ""
+    print_row "  -f, --file <path>  Target packages from a list file" ""
     if [ -n "$1" ]; then
         print_line
         print_wrap "Error: $1" "$RED"
@@ -112,59 +114,126 @@ if [ ! -e "$INIT_FLAG" ]; then
 fi
 
 DRY_RUN=0
-if [ "$1" = "-n" ] || [ "$1" = "--dry-run" ]; then
-    DRY_RUN=1
-    shift
-fi
+TARGET_FILE=""
 
-if [ $# -ne 2 ] && [ $# -ne 3 ]; then
-    display_usage "Requires 2 or 3 arguments."
-    exit 1
-fi
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -n|--dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        -f|--file)
+            if [ -z "$2" ]; then
+                display_usage "Option '$1' requires a file path."
+                exit 1
+            fi
+            TARGET_FILE="$2"
+            shift 2
+            ;;
+        --file=*)
+            TARGET_FILE="${1#*=}"
+            if [ -z "$TARGET_FILE" ]; then
+                display_usage "Option '--file' requires a file path."
+                exit 1
+            fi
+            shift
+            ;;
+        -*)
+            display_usage "Unknown option '$1'."
+            exit 1
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
 
-if [ "$1" != "enable" ] && [ "$1" != "disable" ]; then
-    display_usage "Action must be 'enable' or 'disable'."
-    exit 1
-fi
-
-if [ "$2" != "user" ] && [ "$2" != "system" ]; then
-    display_usage "Scope must be 'user' or 'system'."
-    exit 1
-fi
-
-if [ "$2" = "user" ]; then
-    FLAG="-3"
-else
-    FLAG="-s"
-fi
-
-PLIST=$(/system/bin/cmd package list packages -e "$FLAG" | grep -v Swift | sort | sed 's/package://g')
-EXCL_CNT=0
-
-if [ $# -eq 3 ]; then
-    if printf '%s\n' "$PLIST" | /system/bin/grep -Fxq "$3"; then
-        PLIST="$3"
-    else
-        display_usage "Package '$3' not found or disabled."
+if [ -n "$TARGET_FILE" ]; then
+    if [ $# -ne 1 ]; then
+        display_usage "With -f/--file, provide only {enable|disable|status}."
         exit 1
     fi
 else
-    CLEAN_EXCL=$(clean_list_file "$EXCLUDE_FILE")
-    if [ -n "$CLEAN_EXCL" ] && [ -n "$PLIST" ]; then
-        FILTERED_PLIST=""
-        for pkg in $PLIST; do
-            if printf '%s\n' "$CLEAN_EXCL" | grep -Fxq "$pkg"; then
-                EXCL_CNT=$(( EXCL_CNT + 1 ))
+    if [ $# -ne 2 ] && [ $# -ne 3 ]; then
+        display_usage "Requires 2 or 3 arguments."
+        exit 1
+    fi
+fi
+
+CMD="$1"
+if [ "$CMD" != "enable" ] && [ "$CMD" != "disable" ] && [ "$CMD" != "status" ]; then
+    display_usage "Action must be 'enable', 'disable', or 'status'."
+    exit 1
+fi
+
+EXCL_CNT=0
+MISSING_CNT=0
+
+if [ -n "$TARGET_FILE" ]; then
+    if [ ! -f "$TARGET_FILE" ]; then
+        display_usage "Target file '$TARGET_FILE' not found."
+        exit 1
+    fi
+    SCOPE="file"
+    RAW_TARGETS=$(clean_list_file "$TARGET_FILE" | sort -u)
+    if [ -z "$RAW_TARGETS" ]; then
+        display_usage "No valid package names in '$TARGET_FILE'."
+        exit 1
+    fi
+    INSTALLED_ALL=$(/system/bin/cmd package list packages -e | grep -v Swift | sed 's/package://g')
+    PLIST=""
+    for pkg in $RAW_TARGETS; do
+        if printf '%s\n' "$INSTALLED_ALL" | /system/bin/grep -Fxq "$pkg"; then
+            if [ -z "$PLIST" ]; then
+                PLIST="$pkg"
             else
-                if [ -z "$FILTERED_PLIST" ]; then
-                    FILTERED_PLIST="$pkg"
-                else
-                    FILTERED_PLIST="$FILTERED_PLIST
+                PLIST="$PLIST
 $pkg"
-                fi
             fi
-        done
-        PLIST="$FILTERED_PLIST"
+        else
+            MISSING_CNT=$(( MISSING_CNT + 1 ))
+        fi
+    done
+else
+    SCOPE="$2"
+    if [ "$SCOPE" != "user" ] && [ "$SCOPE" != "system" ]; then
+        display_usage "Scope must be 'user' or 'system'."
+        exit 1
+    fi
+
+    if [ "$SCOPE" = "user" ]; then
+        FLAG="-3"
+    else
+        FLAG="-s"
+    fi
+
+    PLIST=$(/system/bin/cmd package list packages -e "$FLAG" | grep -v Swift | sort | sed 's/package://g')
+
+    if [ $# -eq 3 ]; then
+        if printf '%s\n' "$PLIST" | /system/bin/grep -Fxq "$3"; then
+            PLIST="$3"
+        else
+            display_usage "Package '$3' not found or disabled."
+            exit 1
+        fi
+    else
+        CLEAN_EXCL=$(clean_list_file "$EXCLUDE_FILE")
+        if [ -n "$CLEAN_EXCL" ] && [ -n "$PLIST" ]; then
+            FILTERED_PLIST=""
+            for pkg in $PLIST; do
+                if printf '%s\n' "$CLEAN_EXCL" | grep -Fxq "$pkg"; then
+                    EXCL_CNT=$(( EXCL_CNT + 1 ))
+                else
+                    if [ -z "$FILTERED_PLIST" ]; then
+                        FILTERED_PLIST="$pkg"
+                    else
+                        FILTERED_PLIST="$FILTERED_PLIST
+$pkg"
+                    fi
+                fi
+            done
+            PLIST="$FILTERED_PLIST"
+        fi
     fi
 fi
 
@@ -174,15 +243,18 @@ if [ -z "$PLIST" ]; then
 fi
 
 START_TIME=$(date +%s)
-CMD="$1"
-SCOPE="$2"
 DCNT=0
 ECNT=0
 ERR=0
+ACT_CNT=0
+DIS_STATE_CNT=0
 PKG_TOTAL=$(printf '%s\n' "$PLIST" | wc -l | tr -d ' ')
 PKG_CURR=0
 
-if [ "$DRY_RUN" -eq 1 ]; then
+if [ "$CMD" = "status" ]; then
+    ACTION_COLOR="$CYN"
+    ACTION_LABEL="status (audit only)"
+elif [ "$DRY_RUN" -eq 1 ]; then
     ACTION_COLOR="$YLW"
     ACTION_LABEL="$CMD (DRY RUN - no changes)"
 elif [ "$CMD" = "disable" ]; then
@@ -260,6 +332,15 @@ dodis() {
         *) is_disabled=0 ;;
     esac
 
+    if [ "$action" = "status" ]; then
+        if [ "$is_disabled" -eq 1 ]; then
+            DIS_STATE_CNT=$(( DIS_STATE_CNT + 1 ))
+        else
+            ACT_CNT=$(( ACT_CNT + 1 ))
+        fi
+        return 0
+    fi
+
     if [ "$action" = "disable" ] && [ "$is_disabled" -eq 1 ]; then
         ERR=$(( ERR + 1 ))
         return 0
@@ -289,7 +370,13 @@ dodis() {
 
 print_header "DSS Execution Started"
 print_row "Action : $ACTION_LABEL" "$ACTION_COLOR"
-if [ "$EXCL_CNT" -gt 0 ]; then
+if [ -n "$TARGET_FILE" ]; then
+    if [ "$MISSING_CNT" -gt 0 ]; then
+        print_row "Scope  : file ($PKG_TOTAL pkg(s), $MISSING_CNT missing)" ""
+    else
+        print_row "Scope  : file ($PKG_TOTAL package(s))" ""
+    fi
+elif [ "$EXCL_CNT" -gt 0 ]; then
     print_row "Scope  : $SCOPE ($PKG_TOTAL pkg(s), $EXCL_CNT excluded)" ""
 else
     print_row "Scope  : $SCOPE ($PKG_TOTAL package(s))" ""
@@ -539,16 +626,27 @@ else
     TIME_STR="${SECS}s"
 fi
 
-if [ "$DRY_RUN" -eq 1 ]; then
+if [ "$CMD" = "status" ]; then
+    DONE_MSG="Audited $PKG_TOTAL package(s) in $TIME_STR."
+    DONE_CLR="$CYN"
+    LBL_ONE="Active: $ACT_CNT"
+    CLR_ONE="$RED"
+    LBL_TWO="Disabled: $DIS_STATE_CNT"
+    CLR_TWO="$GRN"
+elif [ "$DRY_RUN" -eq 1 ]; then
     DONE_MSG="Dry-run scanned $PKG_TOTAL package(s) in $TIME_STR."
     DONE_CLR="$YLW"
-    LBL_DIS="Would Dis: $DCNT"
-    LBL_ENA="Would Ena: $ECNT"
+    LBL_ONE="Would Dis: $DCNT"
+    CLR_ONE="$RED"
+    LBL_TWO="Would Ena: $ECNT"
+    CLR_TWO="$GRN"
 else
     DONE_MSG="Completed $PKG_TOTAL package(s) in $TIME_STR."
     DONE_CLR="$GRN"
-    LBL_DIS="Disabled: $DCNT"
-    LBL_ENA="Enabled: $ECNT"
+    LBL_ONE="Disabled: $DCNT"
+    CLR_ONE="$RED"
+    LBL_TWO="Enabled: $ECNT"
+    CLR_TWO="$GRN"
 fi
 
 printf "\r%s|%s %s%-56.56s%s %s|%s\n" \
@@ -556,10 +654,13 @@ printf "\r%s|%s %s%-56.56s%s %s|%s\n" \
 if [ "$EXCL_CNT" -gt 0 ]; then
     print_row "Excluded: $EXCL_CNT package(s) via exclude.list" "$DIM"
 fi
+if [ "$MISSING_CNT" -gt 0 ]; then
+    print_row "Missing: $MISSING_CNT package(s) not found/disabled" "$DIM"
+fi
 print_line
 printf "%s|%s %s%-18.18s%s %s|%s %s%-16.16s%s %s|%s %s%-16.16s%s %s|%s\n" \
-    "$DIM" "$RST" "$RED" "$LBL_DIS" "$RST" \
-    "$DIM" "$RST" "$GRN" "$LBL_ENA" "$RST" \
+    "$DIM" "$RST" "$CLR_ONE" "$LBL_ONE" "$RST" \
+    "$DIM" "$RST" "$CLR_TWO" "$LBL_TWO" "$RST" \
     "$DIM" "$RST" "$YLW" "Skipped: $ERR" "$RST" \
     "$DIM" "$RST"
 print_line
