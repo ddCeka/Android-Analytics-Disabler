@@ -4,6 +4,8 @@ CONFIG_DIR="/storage/emulated/0/Documents/dss"
 EXCLUDE_FILE="$CONFIG_DIR/exclude.list"
 CUSTOM_FILE="$CONFIG_DIR/custom.list"
 INIT_FLAG="/data/.dss.init"
+AUTOBOOT_FLAG="/data/.dss.autoboot"
+LOG_FILE="$CONFIG_DIR/dss.log"
 
 if [ -t 1 ] && [ "$TERM" != "dumb" ]; then
     RED=$(printf '\033[1;31m')
@@ -49,9 +51,11 @@ display_usage() {
     print_row "Usage: dss [options] {enable|disable|status}" ""
     print_row "           {user|system} [package]" ""
     print_row "       dss [options] -f <file> {enable|disable|status}" ""
+    print_row "       dss autoboot {on|off}" ""
     print_row "" ""
     print_row "Options:" "$CYN"
     print_row "  -n, --dry-run      Preview matches without changes" ""
+    print_row "  -l, --log          Save log to Documents/dss/dss.log" ""
     print_row "  -f, --file <path>  Target packages from file" ""
     print_row "  -h, --help         Show this help message" ""
     if [ -n "$1" ]; then
@@ -120,6 +124,7 @@ if [ $# -eq 0 ]; then
 fi
 
 DRY_RUN=0
+LOG_ENABLED=0
 TARGET_FILE=""
 
 while [ $# -gt 0 ]; do
@@ -130,6 +135,10 @@ while [ $# -gt 0 ]; do
             ;;
         -n|--dry-run)
             DRY_RUN=1
+            shift
+            ;;
+        -l|--log)
+            LOG_ENABLED=1
             shift
             ;;
         -f|--file)
@@ -157,6 +166,23 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+if [ "$1" = "autoboot" ]; then
+    if [ $# -ne 2 ] || { [ "$2" != "on" ] && [ "$2" != "off" ]; }; then
+        display_usage "Usage: dss autoboot {on|off}"
+        exit 1
+    fi
+    print_header "DSS Autoboot Configuration"
+    if [ "$2" = "on" ]; then
+        touch "$AUTOBOOT_FLAG"
+        print_row "Autoboot: ENABLED (runs on boot for user apps)" "$GRN"
+    else
+        rm -f "$AUTOBOOT_FLAG"
+        print_row "Autoboot: DISABLED" "$YLW"
+    fi
+    print_line
+    exit 0
+fi
 
 if [ -n "$TARGET_FILE" ]; then
     if [ $# -ne 1 ]; then
@@ -314,6 +340,12 @@ load_pkg_cache() {
     DISABLED_COMPS=$(printf '%s\n' "$parsed" | sed -n 's/^DIS://p')
 }
 
+log_event() {
+    [ "$LOG_ENABLED" -eq 1 ] || return 0
+    [ -d "$CONFIG_DIR" ] || mkdir -p "$CONFIG_DIR" 2>/dev/null || return 0
+    printf "[%s] %-8s %s\n" "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$2" >> "$LOG_FILE"
+}
+
 record_filtered() {
     f_pkg="$1"
     if [ -z "$FILTERED_LIST" ]; then
@@ -347,6 +379,7 @@ dodis() {
     # Keep FacebookInitProvider enabled so OfficeSuite does not crash
     if [ "$comp" = "com.mobisystems.editor.office_registered/com.facebook.internal.FacebookInitProvider" ] && [ "$action" != "enable" ]; then
         record_filtered "$pkg_name"
+        log_event "FILTERED" "$comp"
         ERR=$(( ERR + 1 ))
         return 0
     fi
@@ -361,6 +394,7 @@ dodis() {
             DIS_STATE_CNT=$(( DIS_STATE_CNT + 1 ))
         else
             ACT_CNT=$(( ACT_CNT + 1 ))
+            log_event "ACTIVE" "$comp"
         fi
         return 0
     fi
@@ -376,21 +410,30 @@ dodis() {
     if [ "$DRY_RUN" -eq 1 ]; then
         if [ "$action" = "enable" ]; then
             ECNT=$(( ECNT + 1 ))
+            log_event "DRY-ENA" "$comp"
         else
             DCNT=$(( DCNT + 1 ))
+            log_event "DRY-DIS" "$comp"
         fi
     else
         if /system/bin/cmd package "$action" "$comp" >/dev/null 2>&1; then
             if [ "$action" = "enable" ]; then
                 ECNT=$(( ECNT + 1 ))
+                log_event "ENABLED" "$comp"
             else
                 DCNT=$(( DCNT + 1 ))
+                log_event "DISABLED" "$comp"
             fi
         else
             ERR=$(( ERR + 1 ))
+            log_event "ERROR" "$comp"
         fi
     fi
 }
+
+if [ "$LOG_ENABLED" -eq 1 ] && [ -d "$CONFIG_DIR" ]; then
+    printf "=== DSS Run (%s) | Action: %s | Scope: %s ===\n" "$(date '+%Y-%m-%d %H:%M:%S')" "$ACTION_LABEL" "$SCOPE" > "$LOG_FILE"
+fi
 
 print_header "DSS Execution Started"
 print_row "Action : $ACTION_LABEL" "$ACTION_COLOR"
@@ -685,6 +728,13 @@ if [ -n "$FILTERED_LIST" ]; then
     IFS="$OLD_IFS"
 fi
 print_line
+if [ "$LOG_ENABLED" -eq 1 ] && [ -f "$LOG_FILE" ]; then
+    if [ "$CMD" = "status" ]; then
+        printf "=== Summary: %s | Active: %d | Disabled: %d | Skipped: %d ===\n" "$DONE_MSG" "$ACT_CNT" "$DIS_STATE_CNT" "$ERR" >> "$LOG_FILE"
+    else
+        printf "=== Summary: %s | %s | %s | Skipped: %d ===\n" "$DONE_MSG" "$LBL_DIS" "$LBL_ENA" "$ERR" >> "$LOG_FILE"
+    fi
+fi
 if [ "$CMD" = "status" ]; then
     printf "%s|%s %s%-18.18s%s %s|%s %s%-16.16s%s %s|%s %s%-16.16s%s %s|%s\n" \
         "$DIM" "$RST" "$GRN" "Active: $ACT_CNT" "$RST" \
