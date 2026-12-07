@@ -30,10 +30,10 @@ Allow users to customize excluded apps and extra blocked components from an easi
 ## v9.2 — Component Status Audit & Batch Targeting
 Improve visibility into component states after app or Google Play System updates, and allow faster runs on curated app sets.
 
-- [ ] **Add `status` action (`dss status {user|system} [package]`):**
+- [x] **Add `status` action (`dss status {user|system} [package]`):**
   - Inspect current enabled vs. disabled state of targeted components using cached `dumpsys package` output.
   - Display a 60-column summary showing active vs. already-disabled component counts.
-- [ ] **Add batch file targeting (`-f` / `--file <path>`):**
+- [x] **Add batch file targeting (`-f` / `--file <path>`):**
   - Allow passing a plain-text file of package names (`dss -f /sdcard/Documents/dss/targets.list disable`).
   - Validate file existence and filter against installed packages.
 

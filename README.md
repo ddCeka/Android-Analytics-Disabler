@@ -45,16 +45,22 @@ The very first time you execute `dss`, it creates `/data/.dss.init`, initializes
 ### Syntax
 
 ```bash
-dss [-n|--dry-run] {enable|disable} {user|system} [package]
+dss [-h|--help] [-n|--dry-run] [-f|--file <path>] {enable|disable|status} [user|system] [package]
 ```
 
+* **`-h`, `--help`** *(optional)*: Displays the usage guide cleanly without errors (also triggered when running bare `dss` with root access).
 * **`-n`, `--dry-run`** *(optional)*: Scans packages and reports matching components without modifying their state.
-* **`enable` | `disable`**: Enables or disables the targeted tracking and ad components.
+* **`-f`, `--file <path>`** *(optional)*: Reads a plain-text list of target package names from `<path>` (used in place of `{user|system} [package]`).
+* **`enable` | `disable` | `status`**: Enables components, disables components, or audits current active vs. disabled component counts without making changes.
 * **`user` | `system`**: Targets third-party user-installed apps (`-3`) or pre-installed system apps (`-s`).
 * **`[package]`** *(optional)*: Limits execution to a single package name (e.g., `com.telkomsel.telkomselcm`).
 
 ### Examples
 
+* **Audit active vs. disabled components across all user apps:**
+  ```bash
+  dss status user
+  ```
 * **Preview changes on all user apps without applying them:**
   ```bash
   dss --dry-run disable user
@@ -62,6 +68,10 @@ dss [-n|--dry-run] {enable|disable} {user|system} [package]
 * **Disable tracking and ads for all user apps:**
   ```bash
   dss disable user
+  ```
+* **Disable tracking and ads for a custom list of packages:**
+  ```bash
+  dss -f /sdcard/Documents/dss/targets.list disable
   ```
 * **Disable tracking and ads for a specific app:**
   ```bash
@@ -79,9 +89,11 @@ dss [-n|--dry-run] {enable|disable} {user|system} [package]
 | DSS Execution Started                                    |
 +----------------------------------------------------------+
 | Action : disable                                         |
-| Scope  : user (115 pkg(s), 2 excluded)                   |
+| Scope  : user (118 pkg(s), 2 excluded)                   |
 +----------------------------------------------------------+
-| Completed 115 package(s) in 11s.                         |
+| Completed 118 package(s) in 9s.                          |
+| Filtered (kept active):                                  |
+|   com.mobisystems.editor.office_registered               |
 +----------------------------------------------------------+
 | Disabled: 318      | Enabled: 0       | Skipped: 8842    |
 +----------------------------------------------------------+
@@ -89,10 +101,11 @@ dss [-n|--dry-run] {enable|disable} {user|system} [package]
 
 ## Configuration (`/sdcard/Documents/dss/`)
 
-On first run, DSS automatically creates `/sdcard/Documents/dss/` with two user-editable plain-text configuration files (blank lines and `#` comments are ignored):
+On first run, DSS automatically creates `/sdcard/Documents/dss/` with user-editable plain-text configuration files (blank lines and `#` comments are ignored):
 
 * **`exclude.list` (Package Whitelist):** Add one package name per line (e.g., `com.example.bankingapp`) to skip it during bulk `user` or `system` scans.
-* **`custom.list` (Custom Component Blacklist):** Add one `package/component` entry per line (e.g., `com.example.app/com.example.ads.BannerActivity`) to disable or re-enable additional components alongside built-in rules.
+* **`custom.list` (Custom Component Blacklist):** Add one `package/component` entry per line (e.g., `com.example.app/com.example.ads.BannerActivity`) to disable, re-enable, or audit additional components alongside built-in rules.
+* **Custom Target Lists (for `-f` / `--file`):** Create any plain-text file (such as `/sdcard/Documents/dss/targets.list`) with one package name per line to run targeted batch operations.
 
 ## Important Warnings & Troubleshooting
 
@@ -102,8 +115,10 @@ On first run, DSS automatically creates `/sdcard/Documents/dss/` with two user-e
 > dss enable system
 > ```
 
-### Fixing App Crashes
-Some apps are poorly coded and may crash if a specific SDK component (such as `FacebookInitProvider`) is disabled. If an app misbehaves after running `dss`:
+### Filtered Components & Fixing App Crashes
+DSS includes built-in compatibility filters for specific components known to crash host apps when disabled (such as keeping `FacebookInitProvider` active on `com.mobisystems.editor.office_registered`). These appear under `Filtered (kept active):` in the summary output.
+
+If another app misbehaves after running `dss`:
 
 1. **Restore all components for that app:**
    ```bash
